@@ -34,12 +34,25 @@ class TextDeduplicator {
     private var lastFrameSignature: IntArray? = null
 
     private var pendingText = ""
+    private var pendingRawText = ""
     private var pendingTicks = 0
+
+    fun hasPendingText(): Boolean = pendingRawText.isNotEmpty()
+
+    fun consumePendingRawText(): String? {
+        val raw = pendingRawText
+        if (raw.isEmpty()) return null
+        pendingRawText = ""
+        pendingText = ""
+        pendingTicks = 0
+        return raw
+    }
 
     fun resetSession() {
         lastTranslatedNormalized = ""
         lastFrameSignature = null
         pendingText = ""
+        pendingRawText = ""
         pendingTicks = 0
     }
 
@@ -51,6 +64,7 @@ class TextDeduplicator {
     fun onEmptyFrame() {
         lastTranslatedNormalized = ""
         pendingText = ""
+        pendingRawText = ""
         pendingTicks = 0
     }
 
@@ -143,17 +157,20 @@ class TextDeduplicator {
                 pendingTicks < 2
             ) {
                 pendingText = normalized
+                pendingRawText = rawText
                 pendingTicks++
                 return Evaluation(Decision.WAIT_STABILIZE, normalized)
             }
             if (pendingText.isEmpty() && normalized.length in 4..45 && !endsWithSentencePunctuation(rawText)) {
                 pendingText = normalized
+                pendingRawText = rawText
                 pendingTicks = 1
                 return Evaluation(Decision.WAIT_STABILIZE, normalized)
             }
         }
 
         pendingText = ""
+        pendingRawText = ""
         pendingTicks = 0
         return Evaluation(Decision.TRANSLATE, normalized)
     }

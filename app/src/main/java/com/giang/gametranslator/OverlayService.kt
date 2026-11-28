@@ -367,12 +367,17 @@ class OverlayService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
 
         val notification = Notification.Builder(this, channelId)
-            .setContentTitle("Game Screen Translator v3.5 đang chạy")
+            .setContentTitle("Game Screen Translator v3.6.1 đang chạy")
             .setContentText("Chạm 🎯 khoanh/dịch • Chạm đúp 🎯 toàn màn hình • Giữ 🎯 mở menu")
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .build()
 
-        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        try {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } catch (e: Exception) {
+            DiagnosticLogStore.error(this, "Lỗi startForeground MediaProjection: ${e.message}")
+            stopSelf()
+        }
     }
 
     // 1. Khung hiển thị phụ đề Việt-Sub
@@ -1781,20 +1786,45 @@ class OverlayService : Service() {
         recreateVirtualDisplay()
     }
 
+    /**
+     * Tương thích chuẩn Android 14–17 (S26 Ultra):
+     * KHÔNG hủy và gọi lại projection.createVirtualDisplay() lần 2 (sẽ bị hệ điều hành thu hồi MediaProjection gây văng dịch vụ).
+     * Thay vào đó dùng virtualDisplay.resize() + setSurface() khi xoay màn hình hoặc đổi HD OCR.
+     */
     private fun recreateVirtualDisplay() {
         val projection = mediaProjection ?: return
         synchronized(imageReaderLock) {
-            try {
-                virtualDisplay?.release()
-                imageReader?.close()
-            } catch (_: Exception) {
-            }
-
             val (screenW, screenH) = getScreenBounds()
             val scale = if (settings.hdOcrEnhance) 0.75f else 0.50f
             val width = (screenW * scale).toInt().coerceAtLeast(320)
             val height = (screenH * scale).toInt().coerceAtLeast(240)
             val density = resources.displayMetrics.densityDpi
+
+            val existingVd = virtualDisplay
+            if (existingVd != null) {
+                try {
+                    val oldReader = imageReader
+                    val newReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+                    existingVd.resize(width, height, density)
+                    existingVd.setSurface(newReader.surface)
+                    imageReader = newReader
+                    try {
+                        oldReader?.close()
+                    } catch (_: Exception) {
+                    }
+                    consecutiveNullFrames = 0
+                    needsWakeCheck = false
+                    return
+                } catch (e: Exception) {
+                    DiagnosticLogStore.warn(this, "Resize VirtualDisplay thất bại, thử dựng mới: ${e.message}")
+                }
+            }
+
+            try {
+                virtualDisplay?.release()
+                imageReader?.close()
+            } catch (_: Exception) {
+            }
 
             try {
                 imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
@@ -1921,9 +1951,14 @@ class OverlayService : Service() {
         }
 
         if (acquired == null) {
+            // Màn hình đứng yên (SurfaceFlinger không phát frame mới) -> nếu có câu đang chờ ổn định thì dịch ngay!
+            deduplicator.consumePendingRawText()?.let { stabilized ->
+                handleRecognizedText(stabilized, forceManual = true)
+            }
             consecutiveNullFrames++
-            if (forceManual || needsWakeCheck || (!hasActiveSubtitle && consecutiveNullFrames >= 12)) {
-                maybeRecoverVirtualDisplay("Không nhận được frame (${consecutiveNullFrames} lần)")
+            // Trên Android 14–17, màn hình đứng yên trả về null frame là bình thường — chỉ resize khi vừa mở khóa màn hình
+            if (needsWakeCheck) {
+                maybeRecoverVirtualDisplay("Mở khóa màn hình")
             }
             if (!forceManual) scheduleNextCapture()
             return
@@ -1951,6 +1986,10 @@ class OverlayService : Service() {
 
         if (!forceManual && settings.antiDuplicate && deduplicator.isFrameUnchanged(croppedBitmap, relaxedForVision = settings.aiVisionOcr)) {
             croppedBitmap.recycle()
+            // Khung hình đứng yên 100% -> nếu có câu đang chờ ổn định thì dịch ngay, không bao giờ kẹt WAIT_STABILIZE!
+            deduplicator.consumePendingRawText()?.let { stabilized ->
+                handleRecognizedText(stabilized, forceManual = true)
+            }
             scheduleNextCapture()
             return
         }
@@ -1968,6 +2007,8 @@ class OverlayService : Service() {
             val startMs = System.currentTimeMillis()
             val jpegBytes = compressBitmapToJpegBytes(croppedBitmap)
             croppedBitmap.recycle()
+            // Giải phóng khóa OCR ngay trước khi gọi mạng để không bao giờ kẹt vĩnh viễn nếu request bị hủy
+            isOcrRunning.set(false)
             if (!hasActiveSubtitle || forceManual) {
                 showOverlayMessage("Đang dịch...")
             }
@@ -1975,7 +2016,6 @@ class OverlayService : Service() {
                 jpegBytes = jpegBytes,
                 settings = settings,
                 onSuccess = { translated ->
-                    isOcrRunning.set(false)
                     if (seq == translationSequence && isRunning && !isSelectingRegion) {
                         if (translated.equals("NO_TEXT", ignoreCase = true) || translated.isBlank()) {
                             hasActiveSubtitle = false
@@ -1994,7 +2034,6 @@ class OverlayService : Service() {
                     if (!forceManual) scheduleNextCapture()
                 },
                 onError = { err ->
-                    isOcrRunning.set(false)
                     if (seq == translationSequence && isRunning && !isSelectingRegion) {
                         showOverlayMessage(err)
                     }
