@@ -366,8 +366,13 @@ class OverlayService : Service() {
         )
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
 
+        val appVer = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "4.0.1"
+        } catch (_: Exception) {
+            "4.0.1"
+        }
         val notification = Notification.Builder(this, channelId)
-            .setContentTitle("Game Screen Translator v3.6.1 đang chạy")
+            .setContentTitle("Game Screen Translator v$appVer đang chạy")
             .setContentText("Chạm 🎯 khoanh/dịch • Chạm đúp 🎯 toàn màn hình • Giữ 🎯 mở menu")
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .build()

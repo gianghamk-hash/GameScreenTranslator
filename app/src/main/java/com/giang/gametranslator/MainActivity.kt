@@ -43,6 +43,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -131,8 +132,15 @@ class MainActivity : AppCompatActivity() {
     private var keyTestEngine: TranslationEngine? = null
     private var isOfflineDownloaded = false
     private var isDownloadingOffline = false
+    @Volatile
+    private var isDownloadingApk = false
     private var cancelDownloadPoller: (() -> Unit)? = null
-    private val httpClient = OkHttpClient()
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
 
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -191,10 +199,10 @@ class MainActivity : AppCompatActivity() {
     private fun getCurrentVersionTag(): String {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            val vName = info.versionName ?: "3.6.1"
+            val vName = info.versionName ?: "4.0.1"
             if (vName.startsWith("v", ignoreCase = true)) vName else "v$vName"
         } catch (_: Exception) {
-            "v3.6.1"
+            "v4.0.1"
         }
     }
 
@@ -1360,12 +1368,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun downloadAndInstallApk(apkUrl: String) {
+        if (isDownloadingApk) {
+            Toast.makeText(this, "Đang tải bản cập nhật, vui lòng chờ...", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!packageManager.canRequestPackageInstalls()) {
             Toast.makeText(this, "Hãy cấp quyền cài đặt ứng dụng rồi bấm cập nhật lại!", Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
 
+        isDownloadingApk = true
         txtStatus.text = "Đang tải APK..."
         val request = Request.Builder()
             .url(apkUrl)
@@ -1374,25 +1387,28 @@ class MainActivity : AppCompatActivity() {
 
         httpClient.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
+                isDownloadingApk = false
                 runOnUiThread { txtStatus.text = "Tải thất bại: ${e.message}" }
             }
 
             override fun onResponse(call: Call, response: Response) {
                 response.use {
                     if (!it.isSuccessful) {
+                        isDownloadingApk = false
                         runOnUiThread { txtStatus.text = "Lỗi tải file (Mã ${it.code})" }
                         return
                     }
                     try {
+                        val tmpFile = File(cacheDir, "update.apk.tmp")
                         val apkFile = File(cacheDir, "update.apk")
-                        if (apkFile.exists()) apkFile.delete()
+                        if (tmpFile.exists()) tmpFile.delete()
                         val body = it.body ?: throw IOException("Phản hồi rỗng từ GitHub")
                         val totalBytes = body.contentLength()
                         var downloadedBytes = 0L
                         var lastUiUpdateMs = 0L
 
                         body.byteStream().use { input ->
-                            FileOutputStream(apkFile).use { output ->
+                            FileOutputStream(tmpFile).use { output ->
                                 val buf = ByteArray(16 * 1024)
                                 var read: Int
                                 while (input.read(buf).also { n -> read = n } != -1) {
@@ -1409,9 +1425,14 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
-                        if (!apkFile.exists() || apkFile.length() < 500_000L) {
-                            throw IOException("File APK tải về không đầy đủ (${apkFile.length()} bytes)")
+                        if (!tmpFile.exists() || tmpFile.length() < 500_000L) {
+                            throw IOException("File APK tải về không đầy đủ (${tmpFile.length()} bytes)")
                         }
+                        if (apkFile.exists()) apkFile.delete()
+                        if (!tmpFile.renameTo(apkFile)) {
+                            throw IOException("Không thể hoàn tất file update.apk")
+                        }
+                        isDownloadingApk = false
 
                         val sigOk = isApkSignatureCompatible(apkFile)
                         val apkUri = FileProvider.getUriForFile(
@@ -1442,6 +1463,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     } catch (e: Exception) {
+                        isDownloadingApk = false
                         runOnUiThread { txtStatus.text = "Lỗi cài đặt: ${e.message}" }
                     }
                 }
