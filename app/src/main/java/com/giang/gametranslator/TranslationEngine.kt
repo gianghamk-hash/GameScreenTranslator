@@ -86,8 +86,8 @@ class TranslationEngine(private val appContext: Context) {
 
     private fun ensureOfflineModelReady(
         lang: SourceLanguage,
-        onReady: () -> Unit,
-        onMissing: () -> Unit
+        onMissing: () -> Unit,
+        onReady: () -> Unit
     ) {
         if (verifiedOfflineModels.contains(lang)) {
             onReady()
@@ -932,8 +932,8 @@ class TranslationEngine(private val appContext: Context) {
         val translator = getOrCreateOfflineTranslator(lang)
         ensureOfflineModelReady(
             lang = lang,
-            onMissing = { onError("Chưa tải gói dịch Offline (${lang.shortLabel} → Việt) trong màn hình chính!") },
-            onReady = {
+            onMissing = { onError("Chưa tải gói dịch Offline (${lang.shortLabel} → Việt) trong màn hình chính!") }
+        ) {
 
             val results = Array(texts.size) { texts[it] }
             val remaining = AtomicInteger(texts.size)
@@ -966,7 +966,7 @@ class TranslationEngine(private val appContext: Context) {
                         }
                 }
             }
-        })
+        }
     }
 
     private fun translateWithGemini(
@@ -1124,8 +1124,8 @@ class TranslationEngine(private val appContext: Context) {
         val translator = getOrCreateOfflineTranslator(lang)
         ensureOfflineModelReady(
             lang = lang,
-            onMissing = { onError("Chưa tải gói dịch Offline (${lang.shortLabel} → Việt) trong màn hình chính!") },
-            onReady = {
+            onMissing = { onError("Chưa tải gói dịch Offline (${lang.shortLabel} → Việt) trong màn hình chính!") }
+        ) {
 
             val choiceRegex = Regex("^(\\d+\\.)\\s+(.+)$")
             val rawLines = sourceText.lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -1188,7 +1188,7 @@ class TranslationEngine(private val appContext: Context) {
                     DiagnosticLogStore.error(appContext, "Lỗi ML Kit Offline (${lang.shortLabel}): ${e.message}")
                     onError("Lỗi dịch Offline: ${e.message}")
                 }
-        })
+        }
     }
 
     companion object {

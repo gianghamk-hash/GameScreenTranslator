@@ -47,7 +47,7 @@
                 android:background="@drawable/bg_icon_badge"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="4dp"
-                android:text="v4.0.2"
+                android:text="v4.0.3"
                 android:textColor="@color/accent_cyan"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />

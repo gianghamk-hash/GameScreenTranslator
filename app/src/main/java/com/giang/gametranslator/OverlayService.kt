@@ -233,7 +233,7 @@ class OverlayService : Service() {
         setupFloatingBubble()
 
         try {
-            registerReceiver(screenWakeReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+            registerReceiver(screenWakeReceiver, IntentFilter(Intent.ACTION_USER_PRESENT), Context.RECEIVER_NOT_EXPORTED)
         } catch (_: Exception) {
         }
         DiagnosticLogStore.info(this, "OverlayService khởi tạo sẵn sàng (Background Capture Thread)")
@@ -252,7 +252,7 @@ class OverlayService : Service() {
                 applyOverlayStyleAndPosition()
                 updateBubbleAppearance()
                 deduplicator.resetFrameSignature()
-                if (settings.translationMode != TranslationMode.ONLINE_ONLY) {
+                if (settings.translationMode != TranslationMode.ONLINE) {
                     translationEngine.warmUpOfflineTranslator(settings.sourceLanguage)
                 }
                 if (isRunning && !settings.manualTriggerOnly) {
@@ -306,7 +306,7 @@ class OverlayService : Service() {
             resetSampledColor()
             applyOverlayStyleAndPosition()
             updateBubbleAppearance()
-            if (settings.translationMode != TranslationMode.ONLINE_ONLY) {
+            if (settings.translationMode != TranslationMode.ONLINE) {
             translationEngine.warmUpOfflineTranslator(settings.sourceLanguage)
         }
         setupMediaProjection(resultCode, data)
@@ -374,9 +374,9 @@ class OverlayService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
 
         val appVer = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "4.0.2"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "4.0.3"
         } catch (_: Exception) {
-            "4.0.2"
+            "4.0.3"
         }
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("Game Screen Translator v$appVer đang chạy")
@@ -442,8 +442,9 @@ class OverlayService : Service() {
             overlayTextView.background = overlayBgDrawable
         }
 
-        val useSmart = settings.smartColorMatch && sampledBgColor != null
-        val effectiveBgColor = if (useSmart) sampledBgColor!! else settings.bgColorInt()
+        val localSampled = sampledBgColor
+        val useSmart = settings.smartColorMatch && localSampled != null
+        val effectiveBgColor = if (useSmart) localSampled!! else settings.bgColorInt()
         val useDarkText = useSmart && sampledIsLightBg
         val effectiveTextColor = if (useDarkText) Color.parseColor("#FF111827") else settings.subtitleColor.colorInt
         val borderColor = if (useDarkText) Color.parseColor("#33000000") else Color.parseColor("#33FFFFFF")
@@ -1816,7 +1817,7 @@ class OverlayService : Service() {
             if (existingVd != null) {
                 try {
                     val oldReader = imageReader
-                    val newReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+                    val newReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 4)
                     existingVd.resize(width, height, density)
                     existingVd.setSurface(newReader.surface)
                     imageReader = newReader
@@ -1826,20 +1827,20 @@ class OverlayService : Service() {
                     }
                     consecutiveNullFrames = 0
                     needsWakeCheck = false
-                    return
                 } catch (e: Exception) {
-                    DiagnosticLogStore.warn(this, "Resize VirtualDisplay thất bại, thử dựng mới: ${e.message}")
+                    // Android 14–17 cấm gọi createVirtualDisplay() lần 2 (sẽ thu hồi MediaProjection và tắt app)
+                    DiagnosticLogStore.warn(this, "Resize VirtualDisplay lỗi, giữ nguyên display hiện tại: ${e.message}")
                 }
+                return
             }
 
             try {
-                virtualDisplay?.release()
                 imageReader?.close()
             } catch (_: Exception) {
             }
 
             try {
-                imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+                imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 4)
                 virtualDisplay = projection.createVirtualDisplay(
                     "GameTranslatorDisplay",
                     width, height, density,
