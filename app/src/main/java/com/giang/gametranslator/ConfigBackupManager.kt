@@ -123,7 +123,7 @@ object ConfigBackupManager {
             activeProfileName = o.optString("activeProfileName", base.activeProfileName).ifEmpty { "Mặc định" },
             antiDuplicate = o.optBoolean("antiDuplicate", base.antiDuplicate),
             useContextMemory = o.optBoolean("useContextMemory", base.useContextMemory),
-            scanIntervalMs = o.optInt("scanIntervalMs", base.scanIntervalMs).coerceIn(300, 1500),
+            scanIntervalMs = o.optInt("scanIntervalMs", base.scanIntervalMs).coerceIn(150, 1500),
             subtitleFontSizeSp = o.optDouble("subtitleFontSizeSp", base.subtitleFontSizeSp.toDouble()).toFloat().coerceIn(12f, 28f),
             subtitleBgAlphaPct = o.optInt("subtitleBgAlphaPct", base.subtitleBgAlphaPct).coerceIn(40, 100),
             subtitleColor = SubtitleColor.fromName(o.optString("subtitleColor", base.subtitleColor.name)),

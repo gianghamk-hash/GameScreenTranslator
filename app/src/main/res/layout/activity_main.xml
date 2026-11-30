@@ -47,7 +47,7 @@
                 android:background="@drawable/bg_icon_badge"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="4dp"
-                android:text="v4.0.1"
+                android:text="v4.0.2"
                 android:textColor="@color/accent_cyan"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
@@ -967,7 +967,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="Quét: 500ms"
+                        android:text="Quét: 250ms"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
@@ -976,8 +976,8 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:stepSize="50"
-                        android:value="500"
-                        android:valueFrom="300"
+                        android:value="250"
+                        android:valueFrom="150"
                         android:valueTo="1500" />
 
                     <TextView

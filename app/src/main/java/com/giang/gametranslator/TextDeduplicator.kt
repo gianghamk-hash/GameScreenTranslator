@@ -120,7 +120,8 @@ class TextDeduplicator {
     fun evaluate(
         rawText: String,
         cacheNamespace: String,
-        antiDuplicateEnabled: Boolean
+        antiDuplicateEnabled: Boolean,
+        enableTypewriterDebounce: Boolean = true
     ): Evaluation {
         val normalized = normalize(rawText)
         if (normalized.length < 2) {
@@ -150,7 +151,7 @@ class TextDeduplicator {
             return Evaluation(Decision.USE_CACHE, normalized, cached)
         }
 
-        if (antiDuplicateEnabled) {
+        if (antiDuplicateEnabled && enableTypewriterDebounce) {
             if (pendingText.isNotEmpty() &&
                 normalized.length > pendingText.length + 2 &&
                 normalized.startsWith(pendingText.take(min(12, pendingText.length))) &&

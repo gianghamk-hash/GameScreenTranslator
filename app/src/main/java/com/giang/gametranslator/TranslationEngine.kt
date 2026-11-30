@@ -60,6 +60,7 @@ class TranslationEngine(private val appContext: Context) {
     private val cooldownDurationMs = 35_000L
 
     private val offlineTranslators = HashMap<SourceLanguage, Translator>()
+    private val verifiedOfflineModels = ConcurrentHashMap.newKeySet<SourceLanguage>()
 
     @Synchronized
     private fun getOrCreateOfflineTranslator(lang: SourceLanguage): Translator {
@@ -69,6 +70,37 @@ class TranslationEngine(private val appContext: Context) {
                 .setTargetLanguage(TranslateLanguage.VIETNAMESE)
                 .build()
         ).also { offlineTranslators[lang] = it }
+    }
+
+    fun warmUpOfflineTranslator(lang: SourceLanguage) {
+        val translator = getOrCreateOfflineTranslator(lang)
+        if (verifiedOfflineModels.contains(lang)) return
+        isOfflineModelDownloaded(lang) { downloaded ->
+            if (downloaded) {
+                verifiedOfflineModels.add(lang)
+                // Kích hoạt nạp trước trọng số model vào RAM để câu dịch đầu tiên đạt ~20ms
+                translator.translate("OK")
+            }
+        }
+    }
+
+    private fun ensureOfflineModelReady(
+        lang: SourceLanguage,
+        onReady: () -> Unit,
+        onMissing: () -> Unit
+    ) {
+        if (verifiedOfflineModels.contains(lang)) {
+            onReady()
+            return
+        }
+        isOfflineModelDownloaded(lang) { downloaded ->
+            if (downloaded) {
+                verifiedOfflineModels.add(lang)
+                onReady()
+            } else {
+                onMissing()
+            }
+        }
     }
 
     fun clearHistory() {
@@ -898,11 +930,10 @@ class TranslationEngine(private val appContext: Context) {
     ) {
         val lang = settings.sourceLanguage
         val translator = getOrCreateOfflineTranslator(lang)
-        isOfflineModelDownloaded(lang) { downloaded ->
-            if (!downloaded) {
-                onError("Chưa tải gói dịch Offline (${lang.shortLabel} → Việt) trong màn hình chính!")
-                return@isOfflineModelDownloaded
-            }
+        ensureOfflineModelReady(
+            lang = lang,
+            onMissing = { onError("Chưa tải gói dịch Offline (${lang.shortLabel} → Việt) trong màn hình chính!") },
+            onReady = {
 
             val results = Array(texts.size) { texts[it] }
             val remaining = AtomicInteger(texts.size)
@@ -928,13 +959,14 @@ class TranslationEngine(private val appContext: Context) {
                             }
                         }
                         .addOnFailureListener {
+                            verifiedOfflineModels.remove(lang)
                             if (remaining.decrementAndGet() == 0) {
                                 onSuccess(results.toList(), true)
                             }
                         }
                 }
             }
-        }
+        })
     }
 
     private fun translateWithGemini(
@@ -1090,11 +1122,10 @@ class TranslationEngine(private val appContext: Context) {
     ) {
         val lang = settings.sourceLanguage
         val translator = getOrCreateOfflineTranslator(lang)
-        isOfflineModelDownloaded(lang) { downloaded ->
-            if (!downloaded) {
-                onError("Chưa tải gói dịch Offline (${lang.shortLabel} → Việt) trong màn hình chính!")
-                return@isOfflineModelDownloaded
-            }
+        ensureOfflineModelReady(
+            lang = lang,
+            onMissing = { onError("Chưa tải gói dịch Offline (${lang.shortLabel} → Việt) trong màn hình chính!") },
+            onReady = {
 
             val choiceRegex = Regex("^(\\d+\\.)\\s+(.+)$")
             val rawLines = sourceText.lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -1132,12 +1163,12 @@ class TranslationEngine(private val appContext: Context) {
                             }
                     }
                 }
-                return@isOfflineModelDownloaded
+                return@ensureOfflineModelReady
             }
 
             OfflineGameDictionary.lookupExactPhrase(sourceText, settings)?.let { exact ->
                 onSuccess(exact, true)
-                return@isOfflineModelDownloaded
+                return@ensureOfflineModelReady
             }
             val prepared = OfflineGameDictionary.prepareForOffline(sourceText, settings)
 
@@ -1153,10 +1184,11 @@ class TranslationEngine(private val appContext: Context) {
                     )
                 }
                 .addOnFailureListener { e ->
+                    verifiedOfflineModels.remove(lang)
                     DiagnosticLogStore.error(appContext, "Lỗi ML Kit Offline (${lang.shortLabel}): ${e.message}")
                     onError("Lỗi dịch Offline: ${e.message}")
                 }
-        }
+        })
     }
 
     companion object {

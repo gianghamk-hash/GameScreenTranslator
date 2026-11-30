@@ -199,10 +199,10 @@ class MainActivity : AppCompatActivity() {
     private fun getCurrentVersionTag(): String {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            val vName = info.versionName ?: "4.0.1"
+            val vName = info.versionName ?: "4.0.2"
             if (vName.startsWith("v", ignoreCase = true)) vName else "v$vName"
         } catch (_: Exception) {
-            "v4.0.1"
+            "v4.0.2"
         }
     }
 
@@ -815,7 +815,7 @@ class MainActivity : AppCompatActivity() {
         switchAutoSwitchProfile.isChecked = s.autoSwitchProfile
         switchAutoPauseOutsideGame.isChecked = s.autoPauseOutsideGame
 
-        sliderScanSpeed.value = snapSliderValue(s.scanIntervalMs.toFloat(), 300f, 1500f, 50f)
+        sliderScanSpeed.value = snapSliderValue(s.scanIntervalMs.toFloat(), 150f, 1500f, 50f)
         sliderFontSize.value = snapSliderValue(s.subtitleFontSizeSp, 12f, 28f, 1f)
         sliderBgAlpha.value = snapSliderValue(s.subtitleBgAlphaPct.toFloat(), 40f, 100f, 5f)
         sliderAutoHide.value = snapSliderValue(s.autoHideSeconds.toFloat(), 0f, 15f, 1f)

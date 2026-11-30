@@ -85,6 +85,7 @@ class OverlayService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var reusableFullBitmap: Bitmap? = null
     private val imageReaderLock = Any()
 
     // Luồng UI chính & luồng nền riêng cho xử lý Bitmap / Pixel / Smart Color (không bao giờ làm lag UI)
@@ -251,6 +252,9 @@ class OverlayService : Service() {
                 applyOverlayStyleAndPosition()
                 updateBubbleAppearance()
                 deduplicator.resetFrameSignature()
+                if (settings.translationMode != TranslationMode.ONLINE_ONLY) {
+                    translationEngine.warmUpOfflineTranslator(settings.sourceLanguage)
+                }
                 if (isRunning && !settings.manualTriggerOnly) {
                     scheduleNextCapture()
                 }
@@ -302,7 +306,10 @@ class OverlayService : Service() {
             resetSampledColor()
             applyOverlayStyleAndPosition()
             updateBubbleAppearance()
-            setupMediaProjection(resultCode, data)
+            if (settings.translationMode != TranslationMode.ONLINE_ONLY) {
+            translationEngine.warmUpOfflineTranslator(settings.sourceLanguage)
+        }
+        setupMediaProjection(resultCode, data)
             isRunning = true
             isServiceRunning = true
             TranslatorTileService.requestTileUpdate(this)
@@ -367,9 +374,9 @@ class OverlayService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
 
         val appVer = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "4.0.1"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "4.0.2"
         } catch (_: Exception) {
-            "4.0.1"
+            "4.0.2"
         }
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("Game Screen Translator v$appVer đang chạy")
@@ -1875,6 +1882,53 @@ class OverlayService : Service() {
         }
     }
 
+    private fun acquireCroppedBitmapSafely(
+        leftPct: Float,
+        topPct: Float,
+        rightPct: Float,
+        bottomPct: Float
+    ): Bitmap? {
+        synchronized(imageReaderLock) {
+            val reader = imageReader ?: return null
+            val image = try {
+                reader.acquireLatestImage()
+            } catch (e: IllegalStateException) {
+                maybeRecoverVirtualDisplay("ImageReader IllegalState: ${e.message}")
+                return null
+            } ?: return null
+
+            return try {
+                val planes = image.planes
+                val buffer = planes[0].buffer
+                val pixelStride = planes[0].pixelStride
+                val rowStride = planes[0].rowStride
+                val rowPadding = rowStride - pixelStride * image.width
+                val paddedW = image.width + rowPadding / pixelStride
+                val imgW = image.width
+                val imgH = image.height
+
+                var bufBmp = reusableFullBitmap
+                if (bufBmp == null || bufBmp.isRecycled || bufBmp.width != paddedW || bufBmp.height != imgH) {
+                    bufBmp?.recycle()
+                    bufBmp = Bitmap.createBitmap(paddedW, imgH, Bitmap.Config.ARGB_8888)
+                    reusableFullBitmap = bufBmp
+                }
+                bufBmp.copyPixelsFromBuffer(buffer)
+
+                val x = (imgW * leftPct).toInt().coerceIn(0, imgW - 10)
+                val y = (imgH * topPct).toInt().coerceIn(0, imgH - 10)
+                val w = (imgW * (rightPct - leftPct)).toInt().coerceIn(10, imgW - x)
+                val h = (imgH * (bottomPct - topPct)).toInt().coerceIn(10, imgH - y)
+                Bitmap.createBitmap(bufBmp, x, y, w, h)
+            } catch (e: Exception) {
+                DiagnosticLogStore.error(this, "Lỗi cắt ảnh vùng thoại: ${e.message}")
+                null
+            } finally {
+                image.close()
+            }
+        }
+    }
+
     private fun acquireFullBitmapSafely(): Triple<Bitmap, Int, Int>? {
         synchronized(imageReaderLock) {
             val reader = imageReader ?: return null
@@ -1908,15 +1962,18 @@ class OverlayService : Service() {
         }
     }
 
-    private fun scheduleNextCapture() {
+    private fun scheduleNextCapture(overrideDelayMs: Long? = null) {
         if (!isRunning || settings.manualTriggerOnly || isAutoPausedOutsideGame) return
-        val minDelay = when {
-            settings.aiVisionOcr -> max(settings.scanIntervalMs, 1500)
-            settings.coverEngSub && hasActiveSubtitle -> max(settings.scanIntervalMs, 1500)
-            else -> settings.scanIntervalMs
+        val minDelay = overrideDelayMs ?: when {
+            settings.aiVisionOcr -> max(settings.scanIntervalMs, 1200).toLong()
+            settings.coverEngSub && hasActiveSubtitle && settings.translationMode == TranslationMode.OFFLINE ->
+                max(settings.scanIntervalMs, 280).toLong()
+            settings.coverEngSub && hasActiveSubtitle ->
+                max(settings.scanIntervalMs, 420).toLong()
+            else -> settings.scanIntervalMs.toLong()
         }
         mainHandler.removeCallbacks(captureRunnable)
-        mainHandler.postDelayed(captureRunnable, minDelay.toLong())
+        mainHandler.postDelayed(captureRunnable, minDelay)
     }
 
     private fun triggerCaptureCycle(forceManual: Boolean) {
@@ -1932,7 +1989,7 @@ class OverlayService : Service() {
                     return@postDelayed
                 }
                 captureAndProcessFrameOnBackground(restoreOverlayImmediately = true, forceManual = forceManual)
-            }, 34L)
+            }, 40L)
         } else {
             captureHandler.post {
                 if (!isRunning || isSelectingRegion || isFullScreenBusy) {
@@ -1946,7 +2003,15 @@ class OverlayService : Service() {
 
     // Chạy 100% trên captureHandler (Background Thread) → UI mượt tuyệt đối, không lag game
     private fun captureAndProcessFrameOnBackground(restoreOverlayImmediately: Boolean, forceManual: Boolean) {
-        val acquired = acquireFullBitmapSafely()
+        var croppedBitmap = acquireCroppedBitmapSafely(cropLeftPct, cropTopPct, cropRightPct, cropBottomPct)
+        if (croppedBitmap == null && restoreOverlayImmediately) {
+            // Chờ thêm 1 nhịp VSYNC ngắn nếu SurfaceFlinger chưa kịp phát frame sau khi ẩn phụ đề
+            try {
+                Thread.sleep(20L)
+            } catch (_: InterruptedException) {
+            }
+            croppedBitmap = acquireCroppedBitmapSafely(cropLeftPct, cropTopPct, cropRightPct, cropBottomPct)
+        }
         if (restoreOverlayImmediately) {
             mainHandler.post {
                 if (!isSelectingRegion && hasActiveSubtitle && ::overlayTextView.isInitialized) {
@@ -1955,7 +2020,7 @@ class OverlayService : Service() {
             }
         }
 
-        if (acquired == null) {
+        if (croppedBitmap == null) {
             // Màn hình đứng yên (SurfaceFlinger không phát frame mới) -> nếu có câu đang chờ ổn định thì dịch ngay!
             deduplicator.consumePendingRawText()?.let { stabilized ->
                 handleRecognizedText(stabilized, forceManual = true)
@@ -1965,29 +2030,14 @@ class OverlayService : Service() {
             if (needsWakeCheck) {
                 maybeRecoverVirtualDisplay("Mở khóa màn hình")
             }
-            if (!forceManual) scheduleNextCapture()
+            if (!forceManual) {
+                scheduleNextCapture(overrideDelayMs = if (restoreOverlayImmediately) 220L else null)
+            }
             return
         }
 
         consecutiveNullFrames = 0
         needsWakeCheck = false
-
-        val (fullBitmap, imgW, imgH) = acquired
-        var croppedBitmap: Bitmap? = null
-        try {
-            val x = (imgW * cropLeftPct).toInt().coerceIn(0, imgW - 10)
-            val y = (imgH * cropTopPct).toInt().coerceIn(0, imgH - 10)
-            val w = (imgW * (cropRightPct - cropLeftPct)).toInt().coerceIn(10, imgW - x)
-            val h = (imgH * (cropBottomPct - cropTopPct)).toInt().coerceIn(10, imgH - y)
-
-            croppedBitmap = Bitmap.createBitmap(fullBitmap, x, y, w, h)
-        } catch (e: Exception) {
-            DiagnosticLogStore.error(this, "Lỗi cắt ảnh vùng thoại: ${e.message}")
-            if (!forceManual) scheduleNextCapture()
-            return
-        } finally {
-            fullBitmap.recycle()
-        }
 
         if (!forceManual && settings.antiDuplicate && deduplicator.isFrameUnchanged(croppedBitmap, relaxedForVision = settings.aiVisionOcr)) {
             croppedBitmap.recycle()
@@ -2060,8 +2110,10 @@ class OverlayService : Service() {
                 val rawText = extractFormattedOcrText(visionText, settings)
                 bitmapForOcr.recycle()
                 isOcrRunning.set(false)
-                handleRecognizedText(rawText, forceManual)
-                if (!forceManual) scheduleNextCapture()
+                val waitFastRecheck = handleRecognizedText(rawText, forceManual)
+                if (!forceManual) {
+                    scheduleNextCapture(overrideDelayMs = if (waitFastRecheck) 180L else null)
+                }
             }
             .addOnFailureListener { e ->
                 bitmapForOcr.recycle()
@@ -2072,7 +2124,7 @@ class OverlayService : Service() {
             }
     }
 
-    private fun handleRecognizedText(rawText: String, forceManual: Boolean) {
+    private fun handleRecognizedText(rawText: String, forceManual: Boolean): Boolean {
         val minLen = if (settings.sourceLanguage == SourceLanguage.ENGLISH) 3 else 1
         if (rawText.length < minLen) {
             emptyFrameCount++
@@ -2083,12 +2135,12 @@ class OverlayService : Service() {
                 lastDisplayedText = ""
                 mainHandler.post { overlayTextView.visibility = View.GONE }
             }
-            return
+            return false
         }
 
         if (isBlacklistedOcrText(rawText, settings)) {
             TranslationStatsStore.recordBlacklistSkip(this)
-            return
+            return false
         }
 
         emptyFrameCount = 0
@@ -2096,15 +2148,16 @@ class OverlayService : Service() {
         val eval = deduplicator.evaluate(
             rawText = rawText,
             cacheNamespace = cacheNamespace,
-            antiDuplicateEnabled = settings.antiDuplicate && !forceManual
+            antiDuplicateEnabled = settings.antiDuplicate && !forceManual,
+            enableTypewriterDebounce = (settings.translationMode != TranslationMode.OFFLINE)
         )
 
         when (eval.decision) {
-            TextDeduplicator.Decision.SKIP_DUPLICATE,
-            TextDeduplicator.Decision.WAIT_STABILIZE -> return
+            TextDeduplicator.Decision.SKIP_DUPLICATE -> return false
+            TextDeduplicator.Decision.WAIT_STABILIZE -> return true
 
             TextDeduplicator.Decision.USE_CACHE -> {
-                val cached = eval.cachedTranslation ?: return
+                val cached = eval.cachedTranslation ?: return false
                 TranslationStatsStore.recordCacheHit(this)
                 DialogueHistoryStore.add(this, rawText, cached, settings.translationMode == TranslationMode.OFFLINE)
                 showOverlayMessage(cached)
@@ -2150,6 +2203,7 @@ class OverlayService : Service() {
                 )
             }
         }
+        return false
     }
 
     private fun isBlacklistedOcrText(rawText: String, s: TranslatorSettings): Boolean {
@@ -2307,10 +2361,12 @@ class OverlayService : Service() {
             try {
                 virtualDisplay?.release()
                 imageReader?.close()
+                reusableFullBitmap?.recycle()
             } catch (_: Exception) {
             }
             virtualDisplay = null
             imageReader = null
+            reusableFullBitmap = null
         }
         mediaProjection?.stop()
         if (::overlayTextView.isInitialized && overlayTextView.isAttachedToWindow) {

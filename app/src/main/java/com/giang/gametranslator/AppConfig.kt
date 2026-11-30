@@ -142,7 +142,7 @@ data class TranslatorSettings(
     val activeProfileName: String = "Mặc định",
     val antiDuplicate: Boolean = true,
     val useContextMemory: Boolean = true,
-    val scanIntervalMs: Int = 500,
+    val scanIntervalMs: Int = 250,
     val subtitleFontSizeSp: Float = 16f,
     val subtitleBgAlphaPct: Int = 95,
     val subtitleColor: SubtitleColor = SubtitleColor.WHITE,
@@ -250,7 +250,7 @@ object SettingsStore {
             activeProfileName = p.getString("ACTIVE_PROFILE_NAME", "Mặc định") ?: "Mặc định",
             antiDuplicate = p.getBoolean("ANTI_DUPLICATE", true),
             useContextMemory = p.getBoolean("USE_CONTEXT_MEMORY", true),
-            scanIntervalMs = p.getInt("SCAN_INTERVAL_MS", 500).coerceIn(300, 1500),
+            scanIntervalMs = p.getInt("SCAN_INTERVAL_MS", 250).coerceIn(150, 1500),
             subtitleFontSizeSp = p.getFloat("SUBTITLE_FONT_SIZE", 16f).coerceIn(12f, 28f),
             subtitleBgAlphaPct = p.getInt("SUBTITLE_BG_ALPHA_PCT", 95).coerceIn(40, 100),
             subtitleColor = SubtitleColor.fromName(p.getString("SUBTITLE_COLOR", null)),
@@ -298,7 +298,7 @@ object SettingsStore {
             .putString("ACTIVE_PROFILE_NAME", s.activeProfileName)
             .putBoolean("ANTI_DUPLICATE", s.antiDuplicate)
             .putBoolean("USE_CONTEXT_MEMORY", s.useContextMemory)
-            .putInt("SCAN_INTERVAL_MS", s.scanIntervalMs.coerceIn(300, 1500))
+            .putInt("SCAN_INTERVAL_MS", s.scanIntervalMs.coerceIn(150, 1500))
             .putFloat("SUBTITLE_FONT_SIZE", s.subtitleFontSizeSp.coerceIn(12f, 28f))
             .putInt("SUBTITLE_BG_ALPHA_PCT", s.subtitleBgAlphaPct.coerceIn(40, 100))
             .putString("SUBTITLE_COLOR", s.subtitleColor.name)
